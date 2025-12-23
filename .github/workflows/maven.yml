@@ -1,4 +1,4 @@
-name: My-Github Pipeline
+name: Github-project Pipeline
 
 on:
   push:
@@ -32,13 +32,12 @@ jobs:
   security_check:
     name: 2-Security-Checks
     runs-on: ubuntu-latest
-    needs: compile # wait for compile to finish
+    needs: compile
 
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      # Trivy filesystem scan (find vulnerable deps + misconfigs + secrets optionally)
       - name: Trivy - File System Scan
         uses: aquasecurity/trivy-action@0.28.0
         with:
@@ -54,12 +53,9 @@ jobs:
           name: trivy-fs-report
           path: trivy-fs-report.txt
 
-      # Gitleaks scan (detect secrets committed to repo)
       - name: Gitleaks Scan
         uses: gitleaks/gitleaks-action@v2
         with:
-          # Optional config file if you have one:
-          # config-path: .gitleaks.toml
           report-format: json
           report-path: gitleaks-report.json
 
@@ -93,7 +89,6 @@ jobs:
 
   # ---------------------------------------------------------
   # 4) Build JAR + Upload Artifact
-  # (Optional: Sonar can be added here if you want)
   # ---------------------------------------------------------
   build_jar:
     name: 4-Build-JAR
@@ -120,15 +115,6 @@ jobs:
           name: app-jar
           path: target/*.jar
 
-      # -------------------------
-      # OPTIONAL: SonarQube/SonarCloud
-      # -------------------------
-      # - name: Sonar Scan (Optional)
-      #   run: mvn -B sonar:sonar
-      #   env:
-      #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-      #     SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-
   # ---------------------------------------------------------
   # 5) Build and Push Docker Image (Docker Hub)
   # ---------------------------------------------------------
@@ -136,6 +122,10 @@ jobs:
     name: 5-Docker-Build-Push
     runs-on: ubuntu-latest
     needs: build_jar
+
+    # (Optional but helpful for some Docker/Buildx flows)
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout Source Code
@@ -147,9 +137,22 @@ jobs:
           name: app-jar
           path: app
 
-      # If your Dockerfile expects the jar at a specific path,
-      # update your Dockerfile to COPY from ./app/...
-      # Example: COPY app/*.jar app.jar
+      # ✅ Safe preflight: confirms secrets exist WITHOUT printing them
+      - name: Verify Docker Hub secrets exist
+        shell: bash
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DH_USER" ]; then
+            echo "❌ Missing secret: DOCKERHUB_USERNAME"
+            exit 1
+          fi
+          if [ -z "$DH_TOKEN" ]; then
+            echo "❌ Missing secret: DOCKERHUB_TOKEN"
+            exit 1
+          fi
+          echo "✅ Docker Hub secrets are available to this workflow."
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -169,6 +172,10 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: moniakumu/bankapp:latest
+          # ✅ Uses your DockerHub username from secrets so you don't hardcode it
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/bankapp:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/bankapp:${{ github.sha }}
+
 
    
